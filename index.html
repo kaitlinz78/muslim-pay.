@@ -362,6 +362,25 @@ html[data-ice-mode="dark"] .om-req-delete{color:#ff7799;background:rgba(240,70,9
   }
 }
 </style>
+<style id="onlymatch-mobile-menu-accent-fix">
+/* Follow the selected accent in both light and dark themes. */
+@media (max-width:800px) {
+  #open-menu.menu-button,
+  #open-menu.menu-button[aria-expanded="true"] {
+    background:var(--ui-card)!important;
+    border-color:var(--ui-border)!important;
+    color:var(--ui-ink)!important;
+    box-shadow:0 3px 11px var(--ui-shadow)!important;
+  }
+  #open-menu .menu-text { color:var(--ui-ink)!important; }
+  #open-menu .ice-mobile-menu-icon {
+    background:var(--ui-main)!important;
+    border:1px solid var(--ui-main)!important;
+    color:#fff!important;
+    box-shadow:none!important;
+  }
+}
+</style>
 </head>
 <body>
   <div class="shell" id="shell">
