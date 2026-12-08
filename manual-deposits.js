@@ -13,6 +13,10 @@ async function ensure(){
  if(!pool||!durable.isReady())throw fail(503,'Приём заявок временно недоступен. Повторите попытку позже.');
  if(!ready)ready=(async()=>{
   await pool.query("CREATE TABLE IF NOT EXISTS onlymatch_manual_deposits (id UUID PRIMARY KEY,account_id UUID NOT NULL,purpose TEXT NOT NULL CHECK(purpose IN ('working','insurance')),amount_cents BIGINT NOT NULL CHECK(amount_cents BETWEEN 1 AND 10000000),txid TEXT NOT NULL UNIQUE CHECK(txid ~ '^[0-9a-f]{64}$'),status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','credited','rejected')),created_at TIMESTAMPTZ NOT NULL DEFAULT now(),decided_at TIMESTAMPTZ,decided_by UUID)");
+  await pool.query(`CREATE TABLE IF NOT EXISTS onlymatch_withdrawal_requests (
+    id UUID PRIMARY KEY, account_id UUID NOT NULL, username TEXT NOT NULL,
+    amount_cents BIGINT NOT NULL, recipient TEXT NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+  )`);
   await pool.query('CREATE INDEX IF NOT EXISTS onlymatch_manual_account_idx ON onlymatch_manual_deposits(account_id,created_at DESC)');
   await pool.query('CREATE INDEX IF NOT EXISTS onlymatch_manual_status_idx ON onlymatch_manual_deposits(status,created_at DESC)');
  })().catch(e=>{ready=null;throw e});
@@ -115,4 +119,20 @@ async function ownerCredit(accountId,purpose,amount,txid,ownerId){
  const order=await create(accountId,purpose,(cents/100).toFixed(2),normalized);
  return decide(order.id,ownerId,'credited');
 }
-module.exports={create,balances,list,ownerList,decide,ownerCredit,ensure};
+async function submitWithdrawal(account, body){
+ await ensure();
+ const recipient=String(body.recipient||'').trim();
+ if(!uuid.test(body.id)||!/^T[1-9A-HJ-NP-Za-km-z]{33}$/.test(recipient))throw fail(400,'Проверьте адрес TRC20');
+ const cents=amountCents(body.amount);
+ const values=[body.id,account.id,account.username,cents,recipient];
+ const result=await pool.query(`INSERT INTO onlymatch_withdrawal_requests(id,account_id,username,amount_cents,recipient)
+ VALUES($1,$2,$3,$4,$5) ON CONFLICT(id) DO UPDATE SET id=EXCLUDED.id
+ WHERE onlymatch_withdrawal_requests.account_id=EXCLUDED.account_id AND onlymatch_withdrawal_requests.amount_cents=EXCLUDED.amount_cents AND onlymatch_withdrawal_requests.recipient=EXCLUDED.recipient RETURNING id`,values);
+ if(!result.rowCount)throw fail(409,'Данные заявки изменились. Откройте форму заново.');
+ return result.rows[0];
+}
+async function withdrawalInbox(){
+ await ensure();
+ return (await pool.query('SELECT id,username,amount_cents,recipient,created_at FROM onlymatch_withdrawal_requests ORDER BY created_at DESC')).rows;
+}
+module.exports={submitWithdrawal,withdrawalInbox,create,balances,list,ownerList,decide,ownerCredit,ensure};
