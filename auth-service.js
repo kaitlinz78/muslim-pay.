@@ -76,6 +76,39 @@ async function saveAcc(a) {
   await durable.put(a);
   await storage.set(key('account:'+a.id),JSON.stringify(a));
 }
+// Manual review inbox for installations without PostgreSQL.
+const inboxKey=()=>key('manual-deposit-inbox');
+async function inboxOrders(accountId){
+ const rows=(await storage.hVals(inboxKey())).map(value=>JSON.parse(value));
+ return rows.filter(row=>!accountId||row.accountId===accountId).sort((a,b)=>b.createdAt.localeCompare(a.createdAt));
+}
+async function submitInbox(accountId,purpose,amount,hash){
+ const txid=String(hash||'').trim().toLowerCase();
+ if(!/^[a-f0-9]{64}$/.test(txid)||!['insurance','working'].includes(purpose))throw issue(400,'Проверьте TXID и тип пополнения');
+ if(!/^\d{1,6}(?:\.\d{1,2})?$/.test(String(amount))||Number(amount)<=0||Number(amount)>100000)throw issue(400,'Проверьте сумму');
+ const order={id:crypto.randomUUID(),accountId,purpose,amountUSDT:Number(amount).toFixed(2),txid,status:'pending',createdAt:new Date().toISOString()};
+ if(await storage.hSetNX(inboxKey(),txid,JSON.stringify(order)))return order;
+ const existing=JSON.parse(await storage.hGet(inboxKey(),txid));
+ if(existing?.accountId===accountId&&existing.amountUSDT===order.amountUSDT&&existing.purpose===purpose&&existing.status==='pending')return existing;
+ throw issue(409,'Этот TXID уже использован');
+}
+async function reviewInbox(id,ownerId,decision){
+ const order=(await inboxOrders()).find(row=>row.id===id);
+ if(!order)throw issue(404,'Заявка не найдена');
+ if(order.status!=='pending')throw issue(409,'Заявка уже обработана');
+ const updated={...order,status:decision,decidedBy:ownerId,decidedAt:new Date().toISOString()};
+ const saved=await storage.eval("if redis.call('HGET',KEYS[1],ARGV[1])==ARGV[2] then redis.call('HSET',KEYS[1],ARGV[1],ARGV[3]); return 1 end return 0",{keys:[inboxKey()],arguments:[order.txid,JSON.stringify(order),JSON.stringify(updated)]});
+ if(!saved)throw issue(409,'Заявка уже обработана');
+ return updated;
+}
+const depositReview=process.env.DATABASE_URL?manualDeposits:{
+ create:submitInbox,list:inboxOrders,ownerList:()=>inboxOrders(),decide:reviewInbox,
+ async balances(id){
+  const confirmed=(await inboxOrders(id)).filter(row=>row.status==='credited');
+  const sum=purpose=>confirmed.filter(row=>row.purpose===purpose).reduce((total,row)=>total+Math.round(Number(row.amountUSDT)*100),0)/100;
+  return {mainUSDT:sum('working'),insuranceUSDT:sum('insurance')};
+ }
+};
 async function financeOf(account) {
   // This is intentionally read-only: payment integration must verify and credit funds independently.
   // An absent verified ledger is zero; no client-supplied amounts can enter this calculation.
@@ -83,7 +116,7 @@ async function financeOf(account) {
   const parsed = typeof raw==='string' && /^(?:0|[1-9]\d{0,8})(?:\.\d{1,2})?$/.test(raw) ? Number(raw) : 0;
   const chain=await trc20.balances(account.id);
   let manual={mainUSDT:0,insuranceUSDT:0},manualAvailable=false;
-  try{manual=await manualDeposits.balances(account.id);manualAvailable=true}catch(e){console.warn('[OnlyMatch deposit balances]',e.message)}
+  try{manual=await depositReview.balances(account.id);manualAvailable=true}catch(e){console.warn('[OnlyMatch deposit balances]',e.message)}
   const confirmedInsuranceUSDT=(Number.isFinite(parsed) ? Math.max(0,parsed) : 0)+chain.insuranceUSDT+manual.insuranceUSDT;
   // Owner-defined per-trader requirement; legacy accounts retain 500 USDT.
   // Store integer cents to avoid precision errors. This is a requirement only,
@@ -312,12 +345,12 @@ async function handle(req,res) {
   }
   if(req.method==='GET'&&url.pathname==='/v1/trader/deposit-requests'){
     if(account.role!=='trader')throw issue(403,'Доступ только трейдеру');
-    return reply(res,200,{orders:await manualDeposits.list(account.id)},origin);
+    return reply(res,200,{orders:await depositReview.list(account.id)},origin);
   }
   if(req.method==='POST'&&url.pathname==='/v1/trader/deposit-requests'){
     if(account.role!=='trader')throw issue(403,'Доступ только трейдеру');
     const body=await parseBody(req);
-    const order=await manualDeposits.create(account.id,body.purpose,body.amount,body.txid);
+    const order=await depositReview.create(account.id,body.purpose,body.amount,body.txid);
     await recordAudit('deposit.submitted',{id:order.id,accountId:account.id,username:account.username,purpose:order.purpose,amountUSDT:order.amountUSDT}).catch(e=>console.warn('[OnlyMatch audit deposit submitted]',e.message));
     return reply(res,201,{order},origin);
   }
@@ -461,12 +494,12 @@ async function handle(req,res) {
     return reply(res,200,{merchant,paymentProcessingEnabled:false},origin);
   }
   if(req.method==='GET'&&url.pathname==='/v1/admin/deposit-requests'){
-    return reply(res,200,{orders:await manualDeposits.ownerList()},origin);
+    return reply(res,200,{orders:await depositReview.ownerList()},origin);
   }
   const manualDecision=url.pathname.match(/^\/v1\/admin\/deposit-requests\/([0-9a-f-]{36})\/(approve|reject)$/);
   if(req.method==='POST'&&manualDecision){
     const decision=manualDecision[2]==='approve'?'credited':'rejected';
-    const order=await manualDeposits.decide(manualDecision[1],account.id,decision);
+    const order=await depositReview.decide(manualDecision[1],account.id,decision);
     const trader=await getAcc(order.accountId);
     await recordAudit('deposit.'+decision,{id:order.id,accountId:order.accountId,username:trader?.username||'',purpose:order.purpose,amountUSDT:order.amountUSDT,owner:account.username}).catch(e=>console.warn('[OnlyMatch audit deposit decision]',e.message));
     return reply(res,200,{order,finance:trader?await financeOf(trader):null},origin);
