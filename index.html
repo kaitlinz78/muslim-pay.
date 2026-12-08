@@ -1114,7 +1114,7 @@ document.addEventListener('click',async e=>{
     cache:'no-store',body:JSON.stringify({purpose,amount,txid})});
    const data=await res.json().catch(()=>({}));
    if(!res.ok)throw Error(data.error||'Не удалось отправить заявку');
-   if(status){status.classList.add('success');status.textContent='TXID прикреплён. Ожидайте зачисления.';}
+   if(status){status.classList.add('success');status.textContent='Заявка создана. Ожидание одобрения.';}
    root.querySelector('#ice-deposit-txid').readOnly=true;
    window.dispatchEvent(new Event('onlymatch:deposit-submitted'));
   }catch(err){submit.disabled=false;if(status){status.classList.add('error');status.textContent=err.message||'Ошибка отправки';}}
