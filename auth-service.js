@@ -289,11 +289,26 @@ async function handle(req,res) {
   // migration and PostgreSQL-backed ledger have both been enabled.
   if(req.method==='POST'&&url.pathname==='/v1/trader/withdrawals'){
     if(account.role!=='trader')throw issue(403,'Доступ только трейдеру');
-    return reply(res,201,await manualDeposits.submitWithdrawal(account,await parseBody(req)),origin);
+    const body=await parseBody(req);
+    const recipient=String(body.recipient||'').trim();
+    if(!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(body.id)||!/^T[1-9A-HJ-NP-Za-km-z]{33}$/.test(recipient))
+      throw issue(400,'Проверьте адрес TRC20 и повторите отправку');
+    if(!/^\d{1,6}(?:\.\d{1,2})?$/.test(String(body.amount)))throw issue(400,'Проверьте сумму');
+    const amount_cents=Math.round(Number(body.amount)*100);
+    if(amount_cents<1||amount_cents>10000000)throw issue(400,'Проверьте сумму');
+    const inbox=key('withdrawal-inbox');
+    const entry={id:body.id,username:account.username,account_id:account.id,amount_cents,recipient,created_at:new Date().toISOString()};
+    if(!await storage.hSetNX(inbox,body.id,JSON.stringify(entry))){
+      const previous=JSON.parse(await storage.hGet(inbox,body.id));
+      if(previous.account_id!==account.id||previous.amount_cents!==amount_cents||previous.recipient!==recipient)throw issue(409,'Данные заявки изменились');
+    }
+    return reply(res,201,{id:body.id},origin);
   }
   if(req.method==='GET'&&url.pathname==='/v1/admin/withdrawals'){
     if(account.role!=='owner')throw issue(403,'Доступ только владельцу');
-    return reply(res,200,{requests:await manualDeposits.withdrawalInbox()},origin);
+    const entries=await storage.hVals(key('withdrawal-inbox'));
+    const requests=entries.map(value=>JSON.parse(value)).sort((a,b)=>b.created_at.localeCompare(a.created_at));
+    return reply(res,200,{requests},origin);
   }
   if(req.method==='GET'&&url.pathname==='/v1/trader/deposit-requests'){
     if(account.role!=='trader')throw issue(403,'Доступ только трейдеру');
