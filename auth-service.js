@@ -287,6 +287,14 @@ async function handle(req,res) {
   }
   // Real TRC20 invoices are available ONLY after the persistent-account
   // migration and PostgreSQL-backed ledger have both been enabled.
+  if(req.method==='POST'&&url.pathname==='/v1/trader/withdrawals'){
+    if(account.role!=='trader')throw issue(403,'Доступ только трейдеру');
+    return reply(res,201,await manualDeposits.submitWithdrawal(account,await parseBody(req)),origin);
+  }
+  if(req.method==='GET'&&url.pathname==='/v1/admin/withdrawals'){
+    if(account.role!=='owner')throw issue(403,'Доступ только владельцу');
+    return reply(res,200,{requests:await manualDeposits.withdrawalInbox()},origin);
+  }
   if(req.method==='GET'&&url.pathname==='/v1/trader/deposit-requests'){
     if(account.role!=='trader')throw issue(403,'Доступ только трейдеру');
     return reply(res,200,{orders:await manualDeposits.list(account.id)},origin);
