@@ -309,7 +309,7 @@ html[data-om-theme="graphite"] .om-nav-item.active .om-nav-icon{background:#344b
 </section>
 <section class="card owner-tab-panel" id="tab-payout" hidden>
   <div class="card-head"><h2>Pay-Out · заявки и выплаты</h2><span class="om-tag">Контроль выплат</span></div>
-  <div class="om-empty-box"><strong>Выплаты провайдера пока не синхронизируются</strong><p>Подготовлены отдельные рабочие разделы для очереди, назначения исполнителей, проверки реквизитов, двухэтапного подтверждения и сверки статусов. Реальный вывод и журнал подтверждений отсутствуют; ничего не будет отмечено выплаченным без платёжного события.</p></div>
+  <div id="withdrawal-requests" aria-live="polite">Загрузка заявок…</div>
 </section>
 <section class="card owner-tab-panel" id="tab-requisites" hidden>
   <div class="card-head"><h2>Реквизиты и маршрутизация</h2><span class="om-tag">Приём платежей</span></div>
@@ -458,6 +458,7 @@ el('owner-logout').onclick=()=>{
 function switchTab(tab){
  if(!TABS.includes(tab))tab='overview';
  activeTab=tab;
+ if(tab==='payout')refreshWithdrawals();
  for(const name of TABS){
   const panel=el('tab-'+name);
   if(panel)panel.hidden=name!==tab;
@@ -878,6 +879,25 @@ el('om-merchant-refresh').onclick=()=>loadMerchants().catch(e=>merchantError(e.m
 el('om-merchant-add').onclick=()=>merchantForm(null);
 el('om-merchant-rows').onclick=e=>{const b=e.target.closest('[data-merchant-edit]');if(!b)return;const m=merchants.find(x=>x.id===b.dataset.merchantEdit);if(m)merchantForm(m);};
 
+async function refreshWithdrawals(){
+ if(!sessionStorage.getItem(TOKEN))return;
+ const box=el('withdrawal-requests');
+ try{
+  const {requests}=await api('/v1/admin/withdrawals');
+  const nav=document.querySelector('button[data-tab="payout"]');
+  let count=nav.querySelector('.withdraw-count');
+  if(!count){count=document.createElement('span');count.className='withdraw-count';nav.append(count)}
+  count.textContent=requests.length?' · '+requests.length:'';
+  const items=requests.map(r=>{
+   const p=document.createElement('p');
+   p.style.overflowWrap='anywhere';
+   p.textContent=new Date(r.created_at).toLocaleString('ru-RU')+' · '+r.username+' · '+(Number(r.amount_cents)/100).toFixed(2)+' USDT · TRC20 · '+r.recipient;
+   return p;
+  });
+  box.replaceChildren(...(items.length?items:['Заявок пока нет']));
+ }catch(e){box.textContent=e.message}
+}
+setInterval(()=>{if(document.visibilityState==='visible')refreshWithdrawals()},12000);
 resume();
 })();
 </script>
