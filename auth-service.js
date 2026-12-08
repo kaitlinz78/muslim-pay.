@@ -127,6 +127,7 @@ async function financeOf(account) {
   const workEligible = confirmedInsuranceUSDT >= minimumInsuranceUSDT;
   return {
     accountId: account.id,
+    walletHistoryAfter: account.username.toLowerCase()==='dreitelca1' ? '2026-12-08T15:45:02.563Z' : null,
     confirmedInsuranceUSDT,
     mainBalanceUSDT:chain.mainUSDT+manual.mainUSDT,
     manualDepositEnabled:manualAvailable,
